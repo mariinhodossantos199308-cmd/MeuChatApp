@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>UltraChat - Discord + WhatsApp</title>
+  <!-- Ícones e Emojis HD -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/twemoji@latest/dist/twemoji.min.js"></script>
+  <!-- Servidor MQTT via WebSockets -->
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+    
+    body, html { height: 100%; width: 100%; background-color: #313338; color: #f2f3f5; overflow: hidden; position: fixed; }
+
+    #app { display: flex; height: 100vh; height: 100dvh; width: 100vw; position: relative; }
+
+    /* Telas Modais (Login & Config) */
+    .modal-screen { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(4px); }
+    .login-card { background: #2b2d31; padding: 2rem; border-radius: 12px; width: 90%; max-width: 400px; text-align: center; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+    .login-card h2 { color: #fff; font-size: 1.4rem; }
+    .avatar-picker { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 10px 0; }
+    .avatar-picker img { width: 90px; height: 90px; border-radius: 50%; object-fit: cover; border: 3px solid #5865f2; background: #1e1f22; }
+    .avatar-picker button { background: #35373c; color: #dbdee1; border: none; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.85rem; font-weight: 600; }
+    .login-card input[type="text"] { padding: 12px; border-radius: 6px; border: 1px solid #1e1f22; background: #1e1f22; color: #fff; font-size: 1rem; outline: none; }
+    .login-card button.btn-primary { padding: 12px; border: none; background: #5865f2; color: white; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1rem; }
+
+    /* Layout Chat */
+    #chat-screen { display: flex; width: 100%; height: 100%; overflow: hidden; }
+    #sidebar { width: 280px; background: #2b2d31; display: flex; flex-direction: column; border-right: 1px solid #1f2023; flex-shrink: 0; transition: transform 0.3s ease; z-index: 60; }
+    .server-header { padding: 16px; background: #2b2d31; border-bottom: 1px solid #1f2023; font-weight: bold; font-size: 1.1rem; color: #fff; display: flex; justify-content: space-between; align-items: center; }
+    .online-users { padding: 16px; flex: 1; overflow-y: auto; }
+    .online-users h4 { font-size: 0.75rem; text-transform: uppercase; color: #949ba4; margin-bottom: 12px; }
+    .online-users ul { list-style: none; }
+    .online-users li { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; font-size: 0.9rem; color: #dbdee1; cursor: pointer; }
+    .online-users li:hover { background: #35373c; }
+
+    /* Barra de Perfil */
+    .user-profile-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #232428; border-top: 1px solid #1f2023; }
+    .user-profile-bar .profile-left { display: flex; align-items: center; gap: 10px; }
+    .user-profile-bar img { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; }
+    .user-profile-bar .user-name { font-weight: bold; font-size: 0.9rem; color: #fff; }
+
+    /* Layout da Área Principal */
+    #chat-main { flex: 1; display: flex; flex-direction: column; background: #313338; height: 100%; min-width: 0; overflow: hidden; }
+    #chat-header { padding: 14px 20px; background: #313338; border-bottom: 1px solid #202225; display: flex; align-items: center; gap: 12px; height: 57px; flex-shrink: 0; }
+    
+    #messages-container { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+
+    /* Balões de Mensagem */
+    .msg { display: flex; gap: 12px; max-width: 85%; position: relative; }
+    .msg img.msg-avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+    .msg-content { background: #2b2d31; padding: 10px 14px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); word-break: break-word; position: relative; }
+    .msg-header { font-weight: 600; font-size: 0.85rem; color: #5865f2; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+    .msg-header .time { color: #949ba4; font-size: 0.7rem; font-weight: normal; }
+    .msg-media { max-width: 100%; max-height: 280px; border-radius: 8px; margin-top: 5px; object-fit: contain; }
+    audio { margin-top: 6px; max-width: 100%; }
+    .emoji { width: 1.3em; height: 1.3em; vertical-align: -0.2em; margin: 0 1px; }
+
+    /* Botão de Apagar */
+    .delete-btn { background: transparent; border: none; color: #f23f43; cursor: pointer; padding: 2px; border-radius: 4px; display: inline-flex; align-items: center; font-size: 0.75rem; margin-left: 6px; }
+    .delete-btn:hover { background: rgba(242, 63, 67, 0.2); }
+
+    /* BARRA INFERIOR FIXA */
+    #chat-input-area { padding: 12px 16px; background: #313338; display: flex; align-items: center; gap: 10px; flex-shrink: 0; border-top: 1px solid #202225; }
+    .input-wrapper { flex: 1; display: flex; align-items: center; background: #383a40; border-radius: 8px; padding: 0 10px; }
+    #text-input { flex: 1; padding: 12px; background: transparent; border: none; color: #fff; font-size: 0.95rem; outline: none; }
+    .icon-btn { background: transparent; border: none; color: #b5bac1; cursor: pointer; padding: 8px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .icon-btn:hover { color: #fff; background: #4e5058; }
+    .icon-btn.primary { background: #5865f2; color: #fff; padding: 10px; border-radius: 8px; }
+    .icon-btn.recording { color: #f23f43; animation: pulse 1s infinite; }
+    @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+
+    /* Overlay para celular */
+    #sidebar-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 55; display: none; backdrop-filter: blur(2px); }
+    #sidebar-overlay.active { display: block; }
+
+    .hidden { display: none !important; }
+    .mobile-only { display: none; }
+
+    @media (max-width: 768px) {
+      .mobile-only { display: flex; }
+      #sidebar { position: fixed; inset: 0 auto 0 0; width: 75%; max-width: 300px; transform: translateX(-100%); }
+      #sidebar.open { transform: translateX(0); }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <div id="sidebar-overlay"></div>
+
+    <!-- Tela de Login / Configuração do Perfil -->
+    <div id="login-screen" class="modal-screen hidden">
+      <div class="login-card">
+        <h2 id="modal-title">Seu Perfil</h2>
+        <div class="avatar-picker">
+          <img id="avatar-preview" src="https://api.dicebear.com/7.x/bottts/svg?seed=User123" alt="Avatar">
+          <input type="file" id="avatar-input" accept="image/*" hidden>
+          <button type="button" onclick="document.getElementById('avatar-input').click()">Mudar Foto</button>
+        </div>
+        <input type="text" id="username-input" placeholder="Seu apelido..." maxlength="20">
+        <button id="enter-btn" class="btn-primary">Salvar e Entrar</button>
+      </div>
+    </div>
+
+    <!-- Tela do Chat -->
+    <div id="chat-screen">
+      <aside id="sidebar">
+        <div class="server-header">
+          <span>💬 UltraChat #geral</span>
+          <button id="close-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="x"></i></button>
+        </div>
+        <div class="online-users">
+          <h4>Canais</h4>
+          <ul>
+            <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral</li>
+          </ul>
+        </div>
+        <div class="user-profile-bar">
+          <div class="profile-left">
+            <img id="my-avatar" src="" alt="Me">
+            <span id="my-name" class="user-name">...</span>
+          </div>
+          <button id="open-config-btn" class="icon-btn" title="Configurações de Perfil">
+            <i data-lucide="settings"></i>
+          </button>
+        </div>
+      </aside>
+
+      <main id="chat-main">
+        <header id="chat-header">
+          <button id="toggle-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="menu"></i></button>
+          <h2># geral</h2>
+        </header>
+
+        <div id="messages-container"></div>
+
+        <footer id="chat-input-area">
+          <label for="media-input" class="icon-btn" title="Enviar Foto/Vídeo">
+            <i data-lucide="paperclip"></i>
+          </label>
+          <input type="file" id="media-input" accept="image/*,video/*" hidden>
+
+          <button id="record-audio-btn" class="icon-btn" title="Gravar Áudio">
+            <i data-lucide="mic"></i>
+          </button>
+
+          <div class="input-wrapper">
+            <input type="text" id="text-input" placeholder="Mensagem em #geral...">
+          </div>
+          
+          <button id="send-btn" class="icon-btn primary"><i data-lucide="send"></i></button>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    let currentUser = JSON.parse(localStorage.getItem('user_profile')) || null;
+    let mqttClient = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    const TOPIC_GERAL = "ultrachat/global/geral/v2";
+    const CLOUD_STORAGE_KEY = "ultrachat_cloud_messages_v2";
+
+    lucide.createIcons();
+
+    if ("Notification" in window && Notification.permission !== "granted") {
+      Notification.requestPermission();
+    }
+
+    const loginScreen = document.getElementById('login-screen');
+    const avatarInput = document.getElementById('avatar-input');
+    const avatarPreview = document.getElementById('avatar-preview');
+    const usernameInput = document.getElementById('username-input');
+    const enterBtn = document.getElementById('enter-btn');
+    const messagesContainer = document.getElementById('messages-container');
+    const textInput = document.getElementById('text-input');
+    const sidebar = document.getElementById('sidebar');
+    const sidebarOverlay = document.getElementById('sidebar-overlay');
+
+    if (!currentUser) {
+      showProfileModal(true);
+    } else {
+      updateUIProfile();
+      connectMQTT();
+      syncCloudAndRender();
+    }
+
+    function showProfileModal(isFirstTime) {
+      loginScreen.classList.remove('hidden');
+      document.getElementById('modal-title').innerText = isFirstTime ? "Criar Perfil" : "Editar Perfil";
+      if (currentUser) {
+        usernameInput.value = currentUser.name;
+        avatarPreview.src = currentUser.avatar;
+      }
+    }
+
+    avatarInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) {
+        const reader = new FileReader();
+        reader.onload = (evt) => avatarPreview.src = evt.target.result;
+        reader.readAsDataURL(file);
+      }
+    });
+
+    enterBtn.addEventListener('click', () => {
+      const name = usernameInput.value.trim();
+      if (!name) return alert('Escolha um nome de usuário!');
+
+      currentUser = {
+        name: name,
+        avatar: avatarPreview.src || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(name)}`
+      };
+
+      localStorage.setItem('user_profile', JSON.stringify(currentUser));
+      updateUIProfile();
+      loginScreen.classList.add('hidden');
+
+      if (!mqttClient) {
+        connectMQTT();
+        syncCloudAndRender();
+      }
+    });
+
+    document.getElementById('open-config-btn').addEventListener('click', () => showProfileModal(false));
+
+    function updateUIProfile() {
+      document.getElementById('my-avatar').src = currentUser.avatar;
+      document.getElementById('my-name').innerText = currentUser.name;
+    }
+
+    function openSidebar() {
+      sidebar.classList.add('open');
+      sidebarOverlay.classList.add('active');
+    }
+
+    function closeSidebar() {
+      sidebar.classList.remove('open');
+      sidebarOverlay.classList.remove('active');
+    }
+
+    document.getElementById('toggle-sidebar-btn').addEventListener('click', openSidebar);
+    document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
+    sidebarOverlay.addEventListener('click', closeSidebar);
+    document.getElementById('channel-geral-btn').addEventListener('click', closeSidebar);
+
+    function connectMQTT() {
+      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+
+      mqttClient.on('connect', () => {
+        mqttClient.subscribe(TOPIC_GERAL);
+      });
+
+      mqttClient.on('message', (topic, message) => {
+        try {
+          const payload = JSON.parse(message.toString());
+          if (payload.action === 'delete') {
+            removeMessageFromUI(payload.id);
+            removeMessageFromStore(payload.id);
+          } else {
+            renderMessage(payload);
+            saveMessageToStore(payload);
+            if (payload.user !== currentUser.name) {
+              notifyUser(payload);
+            }
+          }
+        } catch (e) { console.error(e); }
+      });
+    }
+
+    function notifyUser(msg) {
+      if (Notification.permission === "granted" && document.hidden) {
+        let contentText = msg.type === 'text' ? msg.content : (msg.type === 'audio' ? '🎤 Áudio' : '📷 Mídia');
+        new Notification(`${msg.user} no UltraChat`, {
+          body: contentText,
+          icon: msg.avatar
+        });
+      }
+    }
+
+    function sendMessage(payload) {
+      if (mqttClient && mqttClient.connected) {
+        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload), { retain: true });
+      } else {
+        alert('Reconectando à rede... tente de novo em alguns segundos.');
+      }
+    }
+
+    function requestDeleteMessage(msgId) {
+      if (confirm('Deseja apagar essa mensagem para todos?')) {
+        const payload = { action: 'delete', id: msgId };
+        sendMessage(payload);
+      }
+    }
+
+    document.getElementById('send-btn').addEventListener('click', sendText);
+    textInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendText(); });
+
+    function sendText() {
+      const txt = textInput.value.trim();
+      if (!txt) return;
+
+      const payload = {
+        id: Date.now() + Math.random().toString(36).substr(2, 4),
+        type: 'text',
+        user: currentUser.name,
+        avatar: currentUser.avatar,
+        content: txt,
+        time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      };
+
+      sendMessage(payload);
+      textInput.value = '';
+    }
+
+    document.getElementById('media-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      if (file.size > 3 * 1024 * 1024) {
+        return alert('Escolha arquivos menores que 3MB!');
+      }
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const isVideo = file.type.startsWith('video');
+        const payload = {
+          id: Date.now() + Math.random().toString(36).substr(2, 4),
+          type: isVideo ? 'video' : 'image',
+          user: currentUser.name,
+          avatar: currentUser.avatar,
+          content: evt.target.result,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        };
+        sendMessage(payload);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    const recordBtn = document.getElementById('record-audio-btn');
+    recordBtn.addEventListener('click', async () => {
+      if (!mediaRecorder) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          mediaRecorder = new MediaRecorder(stream);
+          audioChunks = [];
+
+          mediaRecorder.ondataavailable = (e) => audioChunks.push(e.data);
+          mediaRecorder.onstop = () => {
+            const blob = new Blob(audioChunks, { type: 'audio/webm' });
+            const reader = new FileReader();
+            reader.onload = (evt) => {
+              const payload = {
+                id: Date.now() + Math.random().toString(36).substr(2, 4),
+                type: 'audio',
+                user: currentUser.name,
+                avatar: currentUser.avatar,
+                content: evt.target.result,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+              };
+              sendMessage(payload);
+            };
+            reader.readAsDataURL(blob);
+          };
+
+          mediaRecorder.start();
+          recordBtn.classList.add('recording');
+        } catch (err) { alert('Permita o acesso ao microfone!'); }
+      } else {
+        mediaRecorder.stop();
+        mediaRecorder = null;
+        recordBtn.classList.remove('recording');
+      }
+    });
+
+    function renderMessage(msg) {
+      if (document.getElementById(`msg-${msg.id}`)) return;
+
+      const div = document.createElement('div');
+      div.className = 'msg';
+      div.id = `msg-${msg.id}`;
+
+      let body = '';
+      if (msg.type === 'text') body = `<p class="msg-text">${msg.content}</p>`;
+      else if (msg.type === 'image') body = `<img src="${msg.content}" class="msg-media">`;
+      else if (msg.type === 'video') body = `<video src="${msg.content}" controls class="msg-media"></video>`;
+      else if (msg.type === 'audio') body = `<audio src="${msg.content}" controls></audio>`;
+
+      const isOwner = currentUser && (msg.user === currentUser.name);
+      const deleteBtnHtml = isOwner ? `<button class="delete-btn" onclick="requestDeleteMessage('${msg.id}')" title="Apagar para todos"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>` : '';
+
+      div.innerHTML = `
+        <img src="${msg.avatar}" class="msg-avatar">
+        <div class="msg-content">
+          <div class="msg-header">
+            <div>
+              <span>${msg.user}</span>
+              <span class="time">${msg.time}</span>
+            </div>
+            ${deleteBtnHtml}
+          </div>
+          ${body}
+        </div>
+      `;
+
+      messagesContainer.appendChild(div);
+      lucide.createIcons();
+      twemoji.parse(div);
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+
+    function removeMessageFromUI(id) {
+      const el = document.getElementById(`msg-${id}`);
+      if (el) el.remove();
+    }
+
+    function saveMessageToStore(msg) {
+      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+      if (!store.some(m => m.id === msg.id)) {
+        store.push(msg);
+        if (store.length > 50) store.shift();
+        localStorage.setItem(CLOUD_STORAGE_KEY, JSON.stringify(store));
+      }
+    }
+
+    function removeMessageFromStore(id) {
+      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+      store = store.filter(m => m.id !== id);
+      localStorage.setItem(CLOUD_STORAGE_KEY, JSON.stringify(store));
+    }
+
+    function syncCloudAndRender() {
+      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+      store.forEach(renderMessage);
+    }
+  </script>
+</body>
+</html>
