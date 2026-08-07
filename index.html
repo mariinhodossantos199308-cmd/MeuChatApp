@@ -161,8 +161,8 @@
     let mqttClient = null;
     let mediaRecorder = null;
     let audioChunks = [];
-    const TOPIC_GERAL = "ultrachat/global/geral/v2";
-    const CLOUD_STORAGE_KEY = "ultrachat_cloud_messages_v2";
+    const TOPIC_GERAL = "ultrachat/global/geral/v3";
+    const GLOBAL_HISTORY_KEY = "ultrachat_global_history";
 
     lucide.createIcons();
 
@@ -180,12 +180,14 @@
     const sidebar = document.getElementById('sidebar');
     const sidebarOverlay = document.getElementById('sidebar-overlay');
 
+    // Conecta imediatamente à rede para capturar mensagens mesmo no fundo da tela de login
+    connectMQTT();
+
     if (!currentUser) {
       showProfileModal(true);
     } else {
       updateUIProfile();
-      connectMQTT();
-      syncCloudAndRender();
+      renderAllMessages();
     }
 
     function showProfileModal(isFirstTime) {
@@ -218,11 +220,7 @@
       localStorage.setItem('user_profile', JSON.stringify(currentUser));
       updateUIProfile();
       loginScreen.classList.add('hidden');
-
-      if (!mqttClient) {
-        connectMQTT();
-        syncCloudAndRender();
-      }
+      renderAllMessages();
     });
 
     document.getElementById('open-config-btn').addEventListener('click', () => showProfileModal(false));
@@ -261,10 +259,12 @@
             removeMessageFromUI(payload.id);
             removeMessageFromStore(payload.id);
           } else {
-            renderMessage(payload);
             saveMessageToStore(payload);
-            if (payload.user !== currentUser.name) {
-              notifyUser(payload);
+            if (currentUser) {
+              renderMessage(payload);
+              if (payload.user !== currentUser.name) {
+                notifyUser(payload);
+              }
             }
           }
         } catch (e) { console.error(e); }
@@ -283,7 +283,7 @@
 
     function sendMessage(payload) {
       if (mqttClient && mqttClient.connected) {
-        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload), { retain: true });
+        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload));
       } else {
         alert('Reconectando à rede... tente de novo em alguns segundos.');
       }
@@ -418,22 +418,23 @@
     }
 
     function saveMessageToStore(msg) {
-      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
       if (!store.some(m => m.id === msg.id)) {
         store.push(msg);
         if (store.length > 50) store.shift();
-        localStorage.setItem(CLOUD_STORAGE_KEY, JSON.stringify(store));
+        localStorage.setItem(GLOBAL_HISTORY_KEY, JSON.stringify(store));
       }
     }
 
     function removeMessageFromStore(id) {
-      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
       store = store.filter(m => m.id !== id);
-      localStorage.setItem(CLOUD_STORAGE_KEY, JSON.stringify(store));
+      localStorage.setItem(GLOBAL_HISTORY_KEY, JSON.stringify(store));
     }
 
-    function syncCloudAndRender() {
-      let store = JSON.parse(localStorage.getItem(CLOUD_STORAGE_KEY) || '[]');
+    function renderAllMessages() {
+      messagesContainer.innerHTML = '';
+      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
       store.forEach(renderMessage);
     }
   </script>
