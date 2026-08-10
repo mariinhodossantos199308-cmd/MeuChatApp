@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>UltraChat Global - Brasil/Estado</title>
+  <title>UltraChat Global</title>
   <!-- Ícones e Emojis HD -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://unpkg.com/twemoji@latest/dist/twemoji.min.js"></script>
-  <!-- Servidor MQTT via WebSockets (Conexão Global por IP) -->
+  <!-- Servidor MQTT via WebSockets -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -99,7 +99,6 @@
   <div id="app">
     <div id="sidebar-overlay"></div>
 
-    <!-- Lightbox de Imagens -->
     <div id="lightbox" class="hidden" onclick="this.classList.add('hidden')">
       <img id="lightbox-img" src="" alt="Ampliado">
     </div>
@@ -130,7 +129,7 @@
           <div class="online-users">
             <h4>Canais Ativos</h4>
             <ul>
-              <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral-estado</li>
+              <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral</li>
             </ul>
           </div>
           <div class="user-profile-bar">
@@ -147,7 +146,7 @@
         <main id="chat-main">
           <header id="chat-header">
             <button id="toggle-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="menu"></i></button>
-            <h2># geral-estado</h2>
+            <h2># geral</h2>
           </header>
 
           <div id="messages-container"></div>
@@ -163,7 +162,7 @@
             </button>
 
             <div class="input-wrapper">
-              <input type="text" id="text-input" placeholder="Mensagem em #geral-estado...">
+              <input type="text" id="text-input" placeholder="Mensagem em #geral...">
             </div>
             
             <button id="send-btn" class="icon-btn primary"><i data-lucide="send"></i></button>
@@ -178,8 +177,12 @@
     let mqttClient = null;
     let mediaRecorder = null;
     let audioChunks = [];
-    const TOPIC_GERAL = "ultrachat/global/estado/v4";
-    const GLOBAL_HISTORY_KEY = "ultrachat_global_history_v4";
+    const myClientId = 'uc_' + Math.random().toString(16).substr(2, 8);
+
+    // Tópicos Globais
+    const TOPIC_CHAT = "ultrachat/v5/global_channel";
+    const TOPIC_SYNC = "ultrachat/v5/sync_channel";
+    const MAIN_STORAGE_KEY = "ultrachat_permanent_history";
 
     lucide.createIcons();
 
@@ -198,6 +201,7 @@
     const sidebarOverlay = document.getElementById('sidebar-overlay');
     const statusBar = document.getElementById('status-bar');
 
+    migrateOldMessages();
     connectMQTT();
 
     if (!currentUser) {
@@ -205,6 +209,21 @@
     } else {
       updateUIProfile();
       renderAllMessages();
+    }
+
+    function migrateOldMessages() {
+      const oldKeys = ["ultrachat_cloud_messages_v2", "ultrachat_global_history", "ultrachat_global_history_v4"];
+      let mainStore = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+
+      oldKeys.forEach(key => {
+        const oldData = JSON.parse(localStorage.getItem(key) || '[]');
+        oldData.forEach(msg => {
+          if (msg && msg.id && !mainStore.some(m => m.id === msg.id)) {
+            mainStore.push(msg);
+          }
+        });
+      });
+      localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(mainStore));
     }
 
     function showProfileModal(isFirstTime) {
@@ -262,15 +281,20 @@
     sidebarOverlay.addEventListener('click', closeSidebar);
 
     function connectMQTT() {
+      // Conexão via servidor MQTT redundante e rápido
       mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-        clientId: 'uc_' + Math.random().toString(16).substr(2, 8),
+        clientId: myClientId,
         keepalive: 60
       });
 
       mqttClient.on('connect', () => {
         statusBar.classList.remove('offline');
         statusBar.innerText = '● Servidor Global Conectado';
-        mqttClient.subscribe(TOPIC_GERAL);
+        mqttClient.subscribe(TOPIC_CHAT);
+        mqttClient.subscribe(TOPIC_SYNC);
+
+        // Solicita sincronização de mensagens para outros usuários que já estejam online
+        mqttClient.publish(TOPIC_SYNC, JSON.stringify({ action: 'request_sync', sender: myClientId }));
       });
 
       mqttClient.on('reconnect', () => {
@@ -281,6 +305,12 @@
       mqttClient.on('message', (topic, message) => {
         try {
           const payload = JSON.parse(message.toString());
+
+          if (topic === TOPIC_SYNC) {
+            handleSyncMessage(payload);
+            return;
+          }
+
           if (payload.action === 'delete') {
             removeMessageFromUI(payload.id);
             removeMessageFromStore(payload.id);
@@ -297,6 +327,27 @@
       });
     }
 
+    function handleSyncMessage(payload) {
+      // Se alguém novo pediu mensagens, envia nosso histórico local para ele
+      if (payload.action === 'request_sync' && payload.sender !== myClientId) {
+        let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+        if (store.length > 0) {
+          mqttClient.publish(TOPIC_SYNC, JSON.stringify({
+            action: 'push_sync',
+            target: payload.sender,
+            data: store
+          }));
+        }
+      }
+      // Se recebemos a resposta de sincronização dirigida ao nosso cliente
+      else if (payload.action === 'push_sync' && payload.target === myClientId) {
+        payload.data.forEach(msg => {
+          saveMessageToStore(msg);
+          renderMessage(msg);
+        });
+      }
+    }
+
     function notifyUser(msg) {
       if (Notification.permission === "granted" && document.hidden) {
         let contentText = msg.type === 'text' ? msg.content : (msg.type === 'audio' ? '🎤 Áudio' : '📷 Mídia');
@@ -309,7 +360,7 @@
 
     function sendMessage(payload) {
       if (mqttClient && mqttClient.connected) {
-        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload), { retain: false });
+        mqttClient.publish(TOPIC_CHAT, JSON.stringify(payload));
       } else {
         alert('Reconectando à rede... tente novamente em instantes.');
       }
@@ -346,8 +397,8 @@
       const file = e.target.files[0];
       if (!file) return;
 
-      if (file.size > 3 * 1024 * 1024) {
-        return alert('Escolha arquivos menores que 3MB!');
+      if (file.size > 1.5 * 1024 * 1024) {
+        return alert('Escolha mídias de no máximo 1.5MB para garantir o envio!');
       }
 
       const reader = new FileReader();
@@ -449,23 +500,23 @@
     }
 
     function saveMessageToStore(msg) {
-      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
       if (!store.some(m => m.id === msg.id)) {
         store.push(msg);
-        if (store.length > 50) store.shift();
-        localStorage.setItem(GLOBAL_HISTORY_KEY, JSON.stringify(store));
+        if (store.length > 100) store.shift();
+        localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(store));
       }
     }
 
     function removeMessageFromStore(id) {
-      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
       store = store.filter(m => m.id !== id);
-      localStorage.setItem(GLOBAL_HISTORY_KEY, JSON.stringify(store));
+      localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(store));
     }
 
     function renderAllMessages() {
       messagesContainer.innerHTML = '';
-      let store = JSON.parse(localStorage.getItem(GLOBAL_HISTORY_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
       store.forEach(renderMessage);
     }
   </script>
