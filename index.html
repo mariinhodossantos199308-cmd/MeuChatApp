@@ -7,7 +7,7 @@
   <!-- Ícones e Emojis HD -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://unpkg.com/twemoji@latest/dist/twemoji.min.js"></script>
-  <!-- Servidor MQTT via WebSockets (HiveMQ Broker Gratuito) -->
+  <!-- Servidor MQTT via WebSockets -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -26,7 +26,7 @@
     .login-card button.btn-primary { padding: 12px; border: none; background: #5865f2; color: white; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1rem; }
 
     /* Status Banner */
-    #status-bar { background: #232428; padding: 4px 12px; font-size: 0.75rem; color: #23a55a; display: flex; align-items: center; gap: 6px; justify-content: center; font-weight: bold; }
+    #status-bar { background: #232428; padding: 4px 12px; font-size: 0.75rem; color: #23a55a; display: flex; align-items: center; gap: 6px; justify-content: center; font-weight: bold; cursor: pointer; }
     #status-bar.offline { color: #f23f43; }
 
     /* Layout Chat */
@@ -118,7 +118,7 @@
 
     <!-- Tela do Chat -->
     <div id="chat-screen">
-      <div id="status-bar">● Conectando à rede global...</div>
+      <div id="status-bar" onclick="requestNotificationPermission()">● Conectando à rede... (Clique para ativar Notificações)</div>
       <div class="chat-body-layout">
         <aside id="sidebar">
           <div class="server-header">
@@ -178,16 +178,11 @@
     let audioChunks = [];
     const myDeviceId = 'dev_' + Math.random().toString(36).substr(2, 9);
 
-    // Tópicos únicos globais
     const TOPIC_CHAT = "mariinhodossantos199308/ultrachat/v6/messages";
     const TOPIC_SYNC = "mariinhodossantos199308/ultrachat/v6/sync";
     const STORAGE_KEY = "ultrachat_permanent_history";
 
     lucide.createIcons();
-
-    if ("Notification" in window && Notification.permission !== "granted") {
-      Notification.requestPermission();
-    }
 
     const loginScreen = document.getElementById('login-screen');
     const avatarInput = document.getElementById('avatar-input');
@@ -202,12 +197,46 @@
 
     migrateOldStorageKeys();
     connectGlobalServer();
+    requestNotificationPermission();
 
     if (!currentUser) {
       showProfileModal(true);
     } else {
       updateUIProfile();
       renderAllMessages();
+    }
+
+    function requestNotificationPermission() {
+      if ("Notification" in window) {
+        Notification.requestPermission().then(permission => {
+          if (permission === "granted") {
+            statusBar.innerText = '● Servidor Global Conectado (Notificações Ativas)';
+          }
+        });
+      }
+    }
+
+    function notifyUser(msg) {
+      if ("Notification" in window && Notification.permission === "granted") {
+        let contentText = msg.type === 'text' ? msg.content : (msg.type === 'audio' ? '🎤 Áudio' : '📷 Mídia');
+        
+        // Tenta disparar notificação nativa via ServiceWorker se disponível, ou via Notification padrão
+        if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+          navigator.serviceWorker.ready.then(registration => {
+            registration.showNotification(`${msg.user} no UltraChat`, {
+              body: contentText,
+              icon: msg.avatar,
+              badge: msg.avatar,
+              vibrate: [200, 100, 200]
+            });
+          });
+        } else {
+          new Notification(`${msg.user} no UltraChat`, {
+            body: contentText,
+            icon: msg.avatar
+          });
+        }
+      }
     }
 
     function migrateOldStorageKeys() {
@@ -273,7 +302,6 @@
     sidebarOverlay.addEventListener('click', closeSidebar);
 
     function connectGlobalServer() {
-      // Conexão via HiveMQ WebSockets (Gratuito e compatível com múltiplos IPs)
       mqttClient = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', {
         clientId: myDeviceId,
         keepalive: 30
@@ -285,7 +313,6 @@
         mqttClient.subscribe(TOPIC_CHAT);
         mqttClient.subscribe(TOPIC_SYNC);
 
-        // Solicita sincronização a outros aparelhos online ao se conectar
         mqttClient.publish(TOPIC_SYNC, JSON.stringify({ action: 'request_history', requester: myDeviceId }));
       });
 
@@ -337,13 +364,6 @@
       }
     }
 
-    function notifyUser(msg) {
-      if (Notification.permission === "granted" && document.hidden) {
-        let contentText = msg.type === 'text' ? msg.content : (msg.type === 'audio' ? '🎤 Áudio' : '📷 Mídia');
-        new Notification(`${msg.user} no UltraChat`, { body: contentText, icon: msg.avatar });
-      }
-    }
-
     function sendMessage(payload) {
       if (mqttClient && mqttClient.connected) {
         mqttClient.publish(TOPIC_CHAT, JSON.stringify(payload));
@@ -383,7 +403,7 @@
       if (!file) return;
 
       if (file.size > 1 * 1024 * 1024) {
-        return alert('Selecione arquivos de até 1MB para não travar a transmissão!');
+        return alert('Selecione arquivos de até 1MB!');
       }
 
       const reader = new FileReader();
