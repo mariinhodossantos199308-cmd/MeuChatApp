@@ -3,20 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>UltraChat - Discord + WhatsApp</title>
+  <title>UltraChat Global - Brasil/Estado</title>
   <!-- Ícones e Emojis HD -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://unpkg.com/twemoji@latest/dist/twemoji.min.js"></script>
-  <!-- Servidor MQTT via WebSockets -->
+  <!-- Servidor MQTT via WebSockets (Conexão Global por IP) -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
-    
     body, html { height: 100%; width: 100%; background-color: #313338; color: #f2f3f5; overflow: hidden; position: fixed; }
 
     #app { display: flex; height: 100vh; height: 100dvh; width: 100vw; position: relative; }
 
-    /* Telas Modais (Login & Config) */
+    /* Modais */
     .modal-screen { position: fixed; inset: 0; background: rgba(0,0,0,0.85); display: flex; align-items: center; justify-content: center; z-index: 100; backdrop-filter: blur(4px); }
     .login-card { background: #2b2d31; padding: 2rem; border-radius: 12px; width: 90%; max-width: 400px; text-align: center; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
     .login-card h2 { color: #fff; font-size: 1.4rem; }
@@ -26,8 +25,14 @@
     .login-card input[type="text"] { padding: 12px; border-radius: 6px; border: 1px solid #1e1f22; background: #1e1f22; color: #fff; font-size: 1rem; outline: none; }
     .login-card button.btn-primary { padding: 12px; border: none; background: #5865f2; color: white; border-radius: 6px; cursor: pointer; font-weight: bold; font-size: 1rem; }
 
+    /* Status Banner */
+    #status-bar { background: #232428; padding: 4px 12px; font-size: 0.75rem; color: #23a55a; display: flex; align-items: center; gap: 6px; justify-content: center; font-weight: bold; }
+    #status-bar.offline { color: #f23f43; }
+
     /* Layout Chat */
-    #chat-screen { display: flex; width: 100%; height: 100%; overflow: hidden; }
+    #chat-screen { display: flex; width: 100%; height: 100%; overflow: hidden; flex-direction: column; flex: 1; }
+    .chat-body-layout { display: flex; flex: 1; height: 100%; overflow: hidden; }
+    
     #sidebar { width: 280px; background: #2b2d31; display: flex; flex-direction: column; border-right: 1px solid #1f2023; flex-shrink: 0; transition: transform 0.3s ease; z-index: 60; }
     .server-header { padding: 16px; background: #2b2d31; border-bottom: 1px solid #1f2023; font-weight: bold; font-size: 1.1rem; color: #fff; display: flex; justify-content: space-between; align-items: center; }
     .online-users { padding: 16px; flex: 1; overflow-y: auto; }
@@ -54,7 +59,8 @@
     .msg-content { background: #2b2d31; padding: 10px 14px; border-radius: 8px; display: flex; flex-direction: column; gap: 4px; box-shadow: 0 2px 4px rgba(0,0,0,0.2); word-break: break-word; position: relative; }
     .msg-header { font-weight: 600; font-size: 0.85rem; color: #5865f2; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
     .msg-header .time { color: #949ba4; font-size: 0.7rem; font-weight: normal; }
-    .msg-media { max-width: 100%; max-height: 280px; border-radius: 8px; margin-top: 5px; object-fit: contain; }
+    .msg-media { max-width: 100%; max-height: 280px; border-radius: 8px; margin-top: 5px; object-fit: contain; cursor: pointer; transition: transform 0.2s; }
+    .msg-media:hover { transform: scale(1.02); }
     audio { margin-top: 6px; max-width: 100%; }
     .emoji { width: 1.3em; height: 1.3em; vertical-align: -0.2em; margin: 0 1px; }
 
@@ -72,10 +78,13 @@
     .icon-btn.recording { color: #f23f43; animation: pulse 1s infinite; }
     @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
 
-    /* Overlay para celular */
+    /* Lightbox Modal */
+    #lightbox { position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 200; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+    #lightbox img { max-width: 90vw; max-height: 90vh; border-radius: 8px; }
+
+    /* Mobile */
     #sidebar-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); z-index: 55; display: none; backdrop-filter: blur(2px); }
     #sidebar-overlay.active { display: block; }
-
     .hidden { display: none !important; }
     .mobile-only { display: none; }
 
@@ -90,7 +99,12 @@
   <div id="app">
     <div id="sidebar-overlay"></div>
 
-    <!-- Tela de Login / Configuração do Perfil -->
+    <!-- Lightbox de Imagens -->
+    <div id="lightbox" class="hidden" onclick="this.classList.add('hidden')">
+      <img id="lightbox-img" src="" alt="Ampliado">
+    </div>
+
+    <!-- Modal de Login -->
     <div id="login-screen" class="modal-screen hidden">
       <div class="login-card">
         <h2 id="modal-title">Seu Perfil</h2>
@@ -106,53 +120,56 @@
 
     <!-- Tela do Chat -->
     <div id="chat-screen">
-      <aside id="sidebar">
-        <div class="server-header">
-          <span>💬 UltraChat #geral</span>
-          <button id="close-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="x"></i></button>
-        </div>
-        <div class="online-users">
-          <h4>Canais</h4>
-          <ul>
-            <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral</li>
-          </ul>
-        </div>
-        <div class="user-profile-bar">
-          <div class="profile-left">
-            <img id="my-avatar" src="" alt="Me">
-            <span id="my-name" class="user-name">...</span>
+      <div id="status-bar">● Conectando ao servidor global...</div>
+      <div class="chat-body-layout">
+        <aside id="sidebar">
+          <div class="server-header">
+            <span>💬 UltraChat Global</span>
+            <button id="close-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="x"></i></button>
           </div>
-          <button id="open-config-btn" class="icon-btn" title="Configurações de Perfil">
-            <i data-lucide="settings"></i>
-          </button>
-        </div>
-      </aside>
-
-      <main id="chat-main">
-        <header id="chat-header">
-          <button id="toggle-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="menu"></i></button>
-          <h2># geral</h2>
-        </header>
-
-        <div id="messages-container"></div>
-
-        <footer id="chat-input-area">
-          <label for="media-input" class="icon-btn" title="Enviar Foto/Vídeo">
-            <i data-lucide="paperclip"></i>
-          </label>
-          <input type="file" id="media-input" accept="image/*,video/*" hidden>
-
-          <button id="record-audio-btn" class="icon-btn" title="Gravar Áudio">
-            <i data-lucide="mic"></i>
-          </button>
-
-          <div class="input-wrapper">
-            <input type="text" id="text-input" placeholder="Mensagem em #geral...">
+          <div class="online-users">
+            <h4>Canais Ativos</h4>
+            <ul>
+              <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral-estado</li>
+            </ul>
           </div>
-          
-          <button id="send-btn" class="icon-btn primary"><i data-lucide="send"></i></button>
-        </footer>
-      </main>
+          <div class="user-profile-bar">
+            <div class="profile-left">
+              <img id="my-avatar" src="" alt="Me">
+              <span id="my-name" class="user-name">...</span>
+            </div>
+            <button id="open-config-btn" class="icon-btn" title="Configurações de Perfil">
+              <i data-lucide="settings"></i>
+            </button>
+          </div>
+        </aside>
+
+        <main id="chat-main">
+          <header id="chat-header">
+            <button id="toggle-sidebar-btn" class="icon-btn mobile-only"><i data-lucide="menu"></i></button>
+            <h2># geral-estado</h2>
+          </header>
+
+          <div id="messages-container"></div>
+
+          <footer id="chat-input-area">
+            <label for="media-input" class="icon-btn" title="Enviar Foto/Vídeo">
+              <i data-lucide="paperclip"></i>
+            </label>
+            <input type="file" id="media-input" accept="image/*,video/*" hidden>
+
+            <button id="record-audio-btn" class="icon-btn" title="Gravar Áudio">
+              <i data-lucide="mic"></i>
+            </button>
+
+            <div class="input-wrapper">
+              <input type="text" id="text-input" placeholder="Mensagem em #geral-estado...">
+            </div>
+            
+            <button id="send-btn" class="icon-btn primary"><i data-lucide="send"></i></button>
+          </footer>
+        </main>
+      </div>
     </div>
   </div>
 
@@ -161,8 +178,8 @@
     let mqttClient = null;
     let mediaRecorder = null;
     let audioChunks = [];
-    const TOPIC_GERAL = "ultrachat/global/geral/v3";
-    const GLOBAL_HISTORY_KEY = "ultrachat_global_history";
+    const TOPIC_GERAL = "ultrachat/global/estado/v4";
+    const GLOBAL_HISTORY_KEY = "ultrachat_global_history_v4";
 
     lucide.createIcons();
 
@@ -179,8 +196,8 @@
     const textInput = document.getElementById('text-input');
     const sidebar = document.getElementById('sidebar');
     const sidebarOverlay = document.getElementById('sidebar-overlay');
+    const statusBar = document.getElementById('status-bar');
 
-    // Conecta imediatamente à rede para capturar mensagens mesmo no fundo da tela de login
     connectMQTT();
 
     if (!currentUser) {
@@ -243,13 +260,22 @@
     document.getElementById('toggle-sidebar-btn').addEventListener('click', openSidebar);
     document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
     sidebarOverlay.addEventListener('click', closeSidebar);
-    document.getElementById('channel-geral-btn').addEventListener('click', closeSidebar);
 
     function connectMQTT() {
-      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt');
+      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+        clientId: 'uc_' + Math.random().toString(16).substr(2, 8),
+        keepalive: 60
+      });
 
       mqttClient.on('connect', () => {
+        statusBar.classList.remove('offline');
+        statusBar.innerText = '● Servidor Global Conectado';
         mqttClient.subscribe(TOPIC_GERAL);
+      });
+
+      mqttClient.on('reconnect', () => {
+        statusBar.classList.add('offline');
+        statusBar.innerText = '● Reconectando...';
       });
 
       mqttClient.on('message', (topic, message) => {
@@ -283,9 +309,9 @@
 
     function sendMessage(payload) {
       if (mqttClient && mqttClient.connected) {
-        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload));
+        mqttClient.publish(TOPIC_GERAL, JSON.stringify(payload), { retain: false });
       } else {
-        alert('Reconectando à rede... tente de novo em alguns segundos.');
+        alert('Reconectando à rede... tente novamente em instantes.');
       }
     }
 
@@ -376,6 +402,11 @@
       }
     });
 
+    function openLightbox(src) {
+      document.getElementById('lightbox-img').src = src;
+      document.getElementById('lightbox').classList.remove('hidden');
+    }
+
     function renderMessage(msg) {
       if (document.getElementById(`msg-${msg.id}`)) return;
 
@@ -385,7 +416,7 @@
 
       let body = '';
       if (msg.type === 'text') body = `<p class="msg-text">${msg.content}</p>`;
-      else if (msg.type === 'image') body = `<img src="${msg.content}" class="msg-media">`;
+      else if (msg.type === 'image') body = `<img src="${msg.content}" class="msg-media" onclick="openLightbox('${msg.content}')">`;
       else if (msg.type === 'video') body = `<video src="${msg.content}" controls class="msg-media"></video>`;
       else if (msg.type === 'audio') body = `<audio src="${msg.content}" controls></audio>`;
 
