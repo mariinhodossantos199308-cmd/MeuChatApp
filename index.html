@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>UltraChat Global</title>
+  <title>UltraChat Global P2P</title>
   <!-- Ícones e Emojis HD -->
   <script src="https://unpkg.com/lucide@latest"></script>
   <script src="https://unpkg.com/twemoji@latest/dist/twemoji.min.js"></script>
-  <!-- Servidor MQTT via WebSockets -->
+  <!-- Servidor MQTT via WebSockets (HiveMQ Broker Gratuito) -->
   <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
@@ -38,8 +38,7 @@
     .online-users { padding: 16px; flex: 1; overflow-y: auto; }
     .online-users h4 { font-size: 0.75rem; text-transform: uppercase; color: #949ba4; margin-bottom: 12px; }
     .online-users ul { list-style: none; }
-    .online-users li { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; font-size: 0.9rem; color: #dbdee1; cursor: pointer; }
-    .online-users li:hover { background: #35373c; }
+    .online-users li { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 6px; font-size: 0.9rem; color: #dbdee1; }
 
     /* Barra de Perfil */
     .user-profile-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: #232428; border-top: 1px solid #1f2023; }
@@ -119,7 +118,7 @@
 
     <!-- Tela do Chat -->
     <div id="chat-screen">
-      <div id="status-bar">● Conectando ao servidor global...</div>
+      <div id="status-bar">● Conectando à rede global...</div>
       <div class="chat-body-layout">
         <aside id="sidebar">
           <div class="server-header">
@@ -129,7 +128,7 @@
           <div class="online-users">
             <h4>Canais Ativos</h4>
             <ul>
-              <li id="channel-geral-btn" style="color:#fff; font-weight:bold;"># geral</li>
+              <li style="color:#fff; font-weight:bold;"># geral</li>
             </ul>
           </div>
           <div class="user-profile-bar">
@@ -177,12 +176,12 @@
     let mqttClient = null;
     let mediaRecorder = null;
     let audioChunks = [];
-    const myClientId = 'uc_' + Math.random().toString(16).substr(2, 8);
+    const myDeviceId = 'dev_' + Math.random().toString(36).substr(2, 9);
 
-    // Tópicos Globais
-    const TOPIC_CHAT = "ultrachat/v5/global_channel";
-    const TOPIC_SYNC = "ultrachat/v5/sync_channel";
-    const MAIN_STORAGE_KEY = "ultrachat_permanent_history";
+    // Tópicos únicos globais
+    const TOPIC_CHAT = "mariinhodossantos199308/ultrachat/v6/messages";
+    const TOPIC_SYNC = "mariinhodossantos199308/ultrachat/v6/sync";
+    const STORAGE_KEY = "ultrachat_permanent_history";
 
     lucide.createIcons();
 
@@ -201,8 +200,8 @@
     const sidebarOverlay = document.getElementById('sidebar-overlay');
     const statusBar = document.getElementById('status-bar');
 
-    migrateOldMessages();
-    connectMQTT();
+    migrateOldStorageKeys();
+    connectGlobalServer();
 
     if (!currentUser) {
       showProfileModal(true);
@@ -211,19 +210,19 @@
       renderAllMessages();
     }
 
-    function migrateOldMessages() {
-      const oldKeys = ["ultrachat_cloud_messages_v2", "ultrachat_global_history", "ultrachat_global_history_v4"];
-      let mainStore = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+    function migrateOldStorageKeys() {
+      const keys = ["ultrachat_cloud_messages_v2", "ultrachat_global_history", "ultrachat_global_history_v4"];
+      let store = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
 
-      oldKeys.forEach(key => {
-        const oldData = JSON.parse(localStorage.getItem(key) || '[]');
-        oldData.forEach(msg => {
-          if (msg && msg.id && !mainStore.some(m => m.id === msg.id)) {
-            mainStore.push(msg);
+      keys.forEach(k => {
+        const data = JSON.parse(localStorage.getItem(k) || '[]');
+        data.forEach(msg => {
+          if (msg && msg.id && !store.some(m => m.id === msg.id)) {
+            store.push(msg);
           }
         });
       });
-      localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(mainStore));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
     }
 
     function showProfileModal(isFirstTime) {
@@ -246,7 +245,7 @@
 
     enterBtn.addEventListener('click', () => {
       const name = usernameInput.value.trim();
-      if (!name) return alert('Escolha um nome de usuário!');
+      if (!name) return alert('Escolha um nome!');
 
       currentUser = {
         name: name,
@@ -266,25 +265,18 @@
       document.getElementById('my-name').innerText = currentUser.name;
     }
 
-    function openSidebar() {
-      sidebar.classList.add('open');
-      sidebarOverlay.classList.add('active');
-    }
-
-    function closeSidebar() {
-      sidebar.classList.remove('open');
-      sidebarOverlay.classList.remove('active');
-    }
+    function openSidebar() { sidebar.classList.add('open'); sidebarOverlay.classList.add('active'); }
+    function closeSidebar() { sidebar.classList.remove('open'); sidebarOverlay.classList.remove('active'); }
 
     document.getElementById('toggle-sidebar-btn').addEventListener('click', openSidebar);
     document.getElementById('close-sidebar-btn').addEventListener('click', closeSidebar);
     sidebarOverlay.addEventListener('click', closeSidebar);
 
-    function connectMQTT() {
-      // Conexão via servidor MQTT redundante e rápido
-      mqttClient = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
-        clientId: myClientId,
-        keepalive: 60
+    function connectGlobalServer() {
+      // Conexão via HiveMQ WebSockets (Gratuito e compatível com múltiplos IPs)
+      mqttClient = mqtt.connect('wss://broker.hivemq.com:8884/mqtt', {
+        clientId: myDeviceId,
+        keepalive: 30
       });
 
       mqttClient.on('connect', () => {
@@ -293,13 +285,13 @@
         mqttClient.subscribe(TOPIC_CHAT);
         mqttClient.subscribe(TOPIC_SYNC);
 
-        // Solicita sincronização de mensagens para outros usuários que já estejam online
-        mqttClient.publish(TOPIC_SYNC, JSON.stringify({ action: 'request_sync', sender: myClientId }));
+        // Solicita sincronização a outros aparelhos online ao se conectar
+        mqttClient.publish(TOPIC_SYNC, JSON.stringify({ action: 'request_history', requester: myDeviceId }));
       });
 
       mqttClient.on('reconnect', () => {
         statusBar.classList.add('offline');
-        statusBar.innerText = '● Reconectando...';
+        statusBar.innerText = '● Reconectando à rede...';
       });
 
       mqttClient.on('message', (topic, message) => {
@@ -307,7 +299,7 @@
           const payload = JSON.parse(message.toString());
 
           if (topic === TOPIC_SYNC) {
-            handleSyncMessage(payload);
+            handleSyncRequest(payload);
             return;
           }
 
@@ -327,20 +319,17 @@
       });
     }
 
-    function handleSyncMessage(payload) {
-      // Se alguém novo pediu mensagens, envia nosso histórico local para ele
-      if (payload.action === 'request_sync' && payload.sender !== myClientId) {
-        let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+    function handleSyncRequest(payload) {
+      if (payload.action === 'request_history' && payload.requester !== myDeviceId) {
+        let store = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
         if (store.length > 0) {
           mqttClient.publish(TOPIC_SYNC, JSON.stringify({
-            action: 'push_sync',
-            target: payload.sender,
+            action: 'send_history',
+            target: payload.requester,
             data: store
           }));
         }
-      }
-      // Se recebemos a resposta de sincronização dirigida ao nosso cliente
-      else if (payload.action === 'push_sync' && payload.target === myClientId) {
+      } else if (payload.action === 'send_history' && payload.target === myDeviceId) {
         payload.data.forEach(msg => {
           saveMessageToStore(msg);
           renderMessage(msg);
@@ -351,10 +340,7 @@
     function notifyUser(msg) {
       if (Notification.permission === "granted" && document.hidden) {
         let contentText = msg.type === 'text' ? msg.content : (msg.type === 'audio' ? '🎤 Áudio' : '📷 Mídia');
-        new Notification(`${msg.user} no UltraChat`, {
-          body: contentText,
-          icon: msg.avatar
-        });
+        new Notification(`${msg.user} no UltraChat`, { body: contentText, icon: msg.avatar });
       }
     }
 
@@ -362,14 +348,13 @@
       if (mqttClient && mqttClient.connected) {
         mqttClient.publish(TOPIC_CHAT, JSON.stringify(payload));
       } else {
-        alert('Reconectando à rede... tente novamente em instantes.');
+        alert('Sem conexão no momento. Tentando reconectar...');
       }
     }
 
     function requestDeleteMessage(msgId) {
-      if (confirm('Deseja apagar essa mensagem para todos?')) {
-        const payload = { action: 'delete', id: msgId };
-        sendMessage(payload);
+      if (confirm('Apagar essa mensagem para todos?')) {
+        sendMessage({ action: 'delete', id: msgId });
       }
     }
 
@@ -397,8 +382,8 @@
       const file = e.target.files[0];
       if (!file) return;
 
-      if (file.size > 1.5 * 1024 * 1024) {
-        return alert('Escolha mídias de no máximo 1.5MB para garantir o envio!');
+      if (file.size > 1 * 1024 * 1024) {
+        return alert('Selecione arquivos de até 1MB para não travar a transmissão!');
       }
 
       const reader = new FileReader();
@@ -445,7 +430,7 @@
 
           mediaRecorder.start();
           recordBtn.classList.add('recording');
-        } catch (err) { alert('Permita o acesso ao microfone!'); }
+        } catch (err) { alert('Ative a permissão do microfone!'); }
       } else {
         mediaRecorder.stop();
         mediaRecorder = null;
@@ -472,7 +457,7 @@
       else if (msg.type === 'audio') body = `<audio src="${msg.content}" controls></audio>`;
 
       const isOwner = currentUser && (msg.user === currentUser.name);
-      const deleteBtnHtml = isOwner ? `<button class="delete-btn" onclick="requestDeleteMessage('${msg.id}')" title="Apagar para todos"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>` : '';
+      const deleteBtnHtml = isOwner ? `<button class="delete-btn" onclick="requestDeleteMessage('${msg.id}')" title="Apagar"><i data-lucide="trash-2" style="width:14px;height:14px;"></i></button>` : '';
 
       div.innerHTML = `
         <img src="${msg.avatar}" class="msg-avatar">
@@ -500,23 +485,23 @@
     }
 
     function saveMessageToStore(msg) {
-      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
       if (!store.some(m => m.id === msg.id)) {
         store.push(msg);
         if (store.length > 100) store.shift();
-        localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(store));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
       }
     }
 
     function removeMessageFromStore(id) {
-      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
       store = store.filter(m => m.id !== id);
-      localStorage.setItem(MAIN_STORAGE_KEY, JSON.stringify(store));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
     }
 
     function renderAllMessages() {
       messagesContainer.innerHTML = '';
-      let store = JSON.parse(localStorage.getItem(MAIN_STORAGE_KEY) || '[]');
+      let store = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
       store.forEach(renderMessage);
     }
   </script>
